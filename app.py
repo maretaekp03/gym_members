@@ -6,6 +6,7 @@ Modelling & Evaluasi. Jalankan lokal dengan:  streamlit run app.py
 import json
 from pathlib import Path
 
+import altair as alt
 import joblib
 import numpy as np
 import pandas as pd
@@ -33,7 +34,6 @@ LABEL_FITUR = {
 }
 
 # (min, max, default, step). Tipe int/float harus konsisten dalam satu baris.
-# Sesuaikan dengan rentang data aslimu bila perlu.
 RENTANG = {
     "age": (16, 70, 38, 1),
     "weight_kg": (35.0, 140.0, 70.0, 0.5),
@@ -53,15 +53,15 @@ RENTANG = {
 # ------------------------------------------------------------------ Muat file
 @st.cache_data
 def muat_fitur():
-    with open(BASE / "kolom_fitur (2).json", encoding="utf-8") as f:  # <-- diganti
+    with open(BASE / "kolom_fitur (2).json", encoding="utf-8") as f:
         return json.load(f)
 
 
 @st.cache_resource
 def muat_model():
     return {
-        "Decision Tree": joblib.load(BASE / "model_dt (2).pkl"),  # <-- diganti
-        "Random Forest": joblib.load(BASE / "model_rf (2).pkl"),  # <-- diganti
+        "Decision Tree": joblib.load(BASE / "model_dt (2).pkl"),
+        "Random Forest": joblib.load(BASE / "model_rf (2).pkl"),
     }
 
 
@@ -83,8 +83,8 @@ except Exception as e:
     st.exception(e)
     st.stop()
 
-perbandingan = muat_csv("hasil_perbandingan (2).csv")  # <-- diganti
-hasil_cv = muat_csv("hasil_cv (2).csv")  # <-- diganti
+perbandingan = muat_csv("hasil_perbandingan (2).csv")
+hasil_cv = muat_csv("hasil_cv (2).csv")
 if perbandingan is not None:
     perbandingan = perbandingan.set_index("Model")
 if hasil_cv is not None:
@@ -99,17 +99,46 @@ def ambil(tabel, baris, kolom):
         return None
 
 
-# Model final: F1-macro CV tertinggi di antara dua model tuned (aturan yang sama dengan notebook)
-nama_final = None
-if hasil_cv is not None and "F1-macro CV" in hasil_cv.columns:
-    kandidat_final = [n for n in hasil_cv.index if n.startswith(("Decision Tree", "Random Forest"))
-                      and "tuned" in n]
-    if kandidat_final:
-        nama_final = hasil_cv.loc[kandidat_final, "F1-macro CV"].idxmax()
+def kategori_bmi(bmi):
+    if bmi < 18.5:
+        return "Kurus"
+    if bmi < 25:
+        return "Normal"
+    if bmi < 30:
+        return "Kelebihan berat badan"
+    return "Obesitas"
+
+
+def importance_fitur(model):
+    """Ambil feature_importances_ dari model atau langkah terakhir pipeline."""
+    est = model
+    if hasattr(model, "steps"):
+        est = model.steps[-1][1]
+    imp = getattr(est, "feature_importances_", None)
+    if imp is None or len(imp) != len(fitur):
+        return None
+    return pd.DataFrame({"Fitur": [LABEL_FITUR.get(k, k) for k in fitur], "Pengaruh": imp}) \
+        .sort_values("Pengaruh", ascending=False)
+
+
+def diagram_bulat(kelas, proba):
+    """Diagram donat untuk persentase peluang tiap kelas."""
+    df = pd.DataFrame({"Kelas": [str(k) for k in kelas], "Peluang": proba})
+    df["Label"] = df.apply(lambda r: f"{r['Kelas']} ({r['Peluang']:.1%})", axis=1)
+    return (
+        alt.Chart(df)
+        .mark_arc(innerRadius=60)
+        .encode(
+            theta=alt.Theta("Peluang:Q"),
+            color=alt.Color("Label:N", title="Kelas (peluang)"),
+            tooltip=["Kelas", alt.Tooltip("Peluang:Q", format=".1%")],
+        )
+        .properties(height=300)
+    )
+
 
 # ------------------------------------------------------------------ Sidebar (input)
 st.sidebar.header("Data sesi latihan")
-st.sidebar.caption("Isi data sesi latihan, lalu lihat tebakan kedua model.")
 
 nilai = {}
 for kolom in fitur:
@@ -118,61 +147,78 @@ for kolom in fitur:
         pilihan = st.sidebar.selectbox(label, ["Laki-laki", "Perempuan"])
         nilai[kolom] = 1 if pilihan == "Laki-laki" else 0
     elif kolom == "bmi":
-        continue  # dihitung otomatis dari berat dan tinggi badan
+        continue  # dihitung saat tombol Prediksi diklik
     else:
         lo, hi, default, step = RENTANG[kolom]
         nilai[kolom] = st.sidebar.number_input(label, min_value=lo, max_value=hi,
                                                value=default, step=step)
 
-if "bmi" in fitur:
-    nilai["bmi"] = round(nilai["weight_kg"] / nilai["height_m"] ** 2, 2)
-    st.sidebar.info(f"BMI dihitung otomatis: **{nilai['bmi']:.2f}**")
+klik_prediksi = st.sidebar.button("🔮 Prediksi", type="primary", use_container_width=True)
 
-# Urutan kolom HARUS sama dengan saat training (dari kolom_fitur.json)
-baris_input = pd.DataFrame([[nilai[k] for k in fitur]], columns=fitur)
+# Saat tombol diklik: hitung BMI, susun data, simpan hasilnya ke session_state
+if klik_prediksi:
+    if "bmi" in fitur:
+        nilai["bmi"] = round(nilai["weight_kg"] / nilai["height_m"] ** 2, 2)
+    # Urutan kolom HARUS sama dengan saat training (dari kolom_fitur.json)
+    baris_input = pd.DataFrame([[nilai[k] for k in fitur]], columns=fitur)
+    st.session_state["hasil_prediksi"] = {
+        "baris": baris_input,
+        "bmi": nilai.get("bmi"),
+        "proba": {n: m.predict_proba(baris_input)[0] for n, m in models.items()},
+    }
 
 # ------------------------------------------------------------------ Halaman utama
 st.title("🏋️ Klasifikasi Jenis Latihan Gym")
-st.caption("Kelompok 02 · Perbandingan Decision Tree dan Random Forest")
 
-acc_dt = ambil(perbandingan, "Decision Tree (tuned) - Test", "Accuracy") if perbandingan is not None else None
-acc_rf = ambil(perbandingan, "Random Forest (tuned) - Test", "Accuracy") if perbandingan is not None else None
-if acc_dt is not None and acc_rf is not None:
-    st.warning(
-        f"**Peringatan:** akurasi kedua model pada data uji hanya **{acc_dt:.1%}** (Decision Tree) "
-        f"dan **{acc_rf:.1%}** (Random Forest). Tebakan acak untuk 4 kelas benar sekitar 25%. "
-        "Hasil prediksi di aplikasi ini **tidak dapat diandalkan** dan hanya untuk demonstrasi "
-        "alur machine learning."
-    )
-else:
-    st.warning("Akurasi kedua model mendekati tebakan acak (±25%). Hasil prediksi hanya untuk demonstrasi.")
-
-tab_prediksi, tab_banding, tab_tentang = st.tabs(["🔮 Prediksi", "📊 Perbandingan Model", "ℹ️ Tentang"])
+tab_prediksi, tab_banding = st.tabs(["🔮 Prediksi", "📊 Perbandingan Model"])
 
 # ------------------------------------------------------------------ Tab prediksi
 with tab_prediksi:
-    st.subheader("Hasil prediksi kedua model")
-    hasil = {}
-    for kol, (nama, model) in zip(st.columns(2), models.items()):
-        proba = model.predict_proba(baris_input)[0]
-        prediksi = model.classes_[int(np.argmax(proba))]
-        hasil[nama] = prediksi
-        with kol:
-            judul = nama + (" (model final)" if nama_final and nama_final.startswith(nama) else "")
-            st.markdown(f"### {judul}")
-            st.metric("Prediksi jenis latihan", str(prediksi))
-            st.caption(f"Peluang kelas tertinggi: {proba.max():.1%}"
-                       + (" (di bawah 50%, model tidak yakin)" if proba.max() < 0.5 else ""))
-            st.bar_chart(pd.DataFrame({"Peluang": proba}, index=model.classes_))
-
-    if hasil["Decision Tree"] == hasil["Random Forest"]:
-        st.success(f"Kedua model memprediksi hal yang sama: **{hasil['Decision Tree']}**.")
+    sesi = st.session_state.get("hasil_prediksi")
+    if sesi is None:
+        st.info("Isi data sesi latihan di sidebar, lalu klik tombol **Prediksi**.")
     else:
-        st.info(f"Kedua model berbeda: Decision Tree menebak **{hasil['Decision Tree']}**, "
-                f"Random Forest menebak **{hasil['Random Forest']}**.")
+        if sesi["bmi"] is not None:
+            c1, c2 = st.columns(2)
+            c1.metric("BMI", f"{sesi['bmi']:.2f}")
+            c2.metric("Kategori BMI", kategori_bmi(sesi["bmi"]))
 
-    with st.expander("Lihat data yang dikirim ke model"):
-        st.dataframe(baris_input)
+        st.subheader("Hasil prediksi kedua model")
+        hasil = {}
+        for kol, (nama, model) in zip(st.columns(2), models.items()):
+            proba = sesi["proba"][nama]
+            urut = np.argsort(proba)[::-1]
+            prediksi = model.classes_[int(urut[0])]
+            hasil[nama] = prediksi
+            with kol:
+                st.markdown(f"### {nama}")
+                st.metric("Prediksi jenis latihan", str(prediksi))
+                kedua = model.classes_[int(urut[1])]
+                st.caption(
+                    f"Kecenderungan: **{prediksi}** ({proba[urut[0]]:.1%}), "
+                    f"disusul **{kedua}** ({proba[urut[1]]:.1%})."
+                )
+                st.altair_chart(diagram_bulat(model.classes_, proba), use_container_width=True)
+
+        if hasil["Decision Tree"] == hasil["Random Forest"]:
+            st.success(f"Kedua model memprediksi hal yang sama: **{hasil['Decision Tree']}**.")
+        else:
+            st.info(f"Kedua model berbeda: Decision Tree menebak **{hasil['Decision Tree']}**, "
+                    f"Random Forest menebak **{hasil['Random Forest']}**.")
+
+        # Penjelasan arah klasifikasi Decision Tree: fitur mana yang paling menentukan
+        imp = importance_fitur(models["Decision Tree"])
+        if imp is not None:
+            with st.expander("Fitur yang paling menentukan klasifikasi Decision Tree", expanded=True):
+                top = imp.head(5)
+                st.bar_chart(top.set_index("Fitur"))
+                st.caption(
+                    "Semakin tinggi nilainya, semakin sering fitur tersebut dipakai pohon untuk "
+                    "memisahkan jenis latihan."
+                )
+
+        with st.expander("Lihat data yang dikirim ke model"):
+            st.dataframe(sesi["baris"])
 
 # ------------------------------------------------------------------ Tab perbandingan
 with tab_banding:
@@ -183,39 +229,44 @@ with tab_banding:
         data_test.index = data_test.index.str.replace(" - Test", "", regex=False)
         st.markdown("**Accuracy dan F1 pada data test**")
         st.bar_chart(data_test)
-        st.caption("Skor train jauh lebih tinggi daripada test: tanda overfitting. "
-                   "Tebakan acak untuk 4 kelas seimbang ≈ 0,25.")
+
+        # ---- Kesimpulan: akurasi tertinggi berdasarkan data test (data paling fix / belum pernah dilihat model)
+        acc_dt = ambil(perbandingan, "Decision Tree (tuned) - Test", "Accuracy")
+        acc_rf = ambil(perbandingan, "Random Forest (tuned) - Test", "Accuracy")
+        f1_dt = ambil(perbandingan, "Decision Tree (tuned) - Test", "F1")
+        f1_rf = ambil(perbandingan, "Random Forest (tuned) - Test", "F1")
+        st.subheader("Kesimpulan")
+        if acc_dt is not None and acc_rf is not None:
+            if acc_dt > acc_rf:
+                unggul, kalah, a_u, a_k = "Decision Tree", "Random Forest", acc_dt, acc_rf
+            elif acc_rf > acc_dt:
+                unggul, kalah, a_u, a_k = "Random Forest", "Decision Tree", acc_rf, acc_dt
+            else:
+                unggul = None
+            if unggul:
+                st.success(
+                    f"Berdasarkan **data test** (data paling akhir yang belum pernah dilihat model "
+                    f"saat training), **{unggul}** memiliki akurasi tertinggi, yaitu **{a_u:.1%}**, "
+                    f"dibandingkan {kalah} sebesar **{a_k:.1%}** (selisih {abs(a_u - a_k):.1%})."
+                )
+            else:
+                st.success(f"Kedua model memiliki akurasi yang sama pada data test, yaitu **{acc_dt:.1%}**.")
+            if f1_dt is not None and f1_rf is not None:
+                st.markdown(f"- F1 data test: Decision Tree **{f1_dt:.3f}**, Random Forest **{f1_rf:.3f}**.")
+            if nama_final := (
+                hasil_cv.loc[[n for n in hasil_cv.index
+                              if n.startswith(("Decision Tree", "Random Forest")) and "tuned" in n],
+                             "F1-macro CV"].idxmax()
+                if hasil_cv is not None and "F1-macro CV" in hasil_cv.columns else None
+            ):
+                st.markdown(f"- Model final menurut F1-macro cross-validation: **{nama_final}**.")
+        else:
+            st.info("Kesimpulan belum bisa dibuat karena baris hasil test tidak ditemukan pada file perbandingan.")
     else:
         st.info("File hasil_perbandingan (2).csv tidak ditemukan.")
 
     st.subheader("Cross-validation 5-fold (data train)")
     if hasil_cv is not None:
         st.dataframe(hasil_cv.round(3), use_container_width=True)
-        st.caption("Selisih antar model lebih kecil dari simpangan baku (Std), "
-                   "jadi tidak ada model yang jelas lebih baik.")
     else:
         st.info("File hasil_cv (2).csv tidak ditemukan.")
-
-# ------------------------------------------------------------------ Tab tentang
-with tab_tentang:
-    st.subheader("Tentang proyek")
-    st.markdown(
-        f"""
-- **Tujuan:** mengenali jenis latihan (Cardio, Hiit, Strength, Yoga) dari karakteristik fisik dan indikator sesi latihan.
-- **Fitur ({len(fitur)}):** {", ".join(LABEL_FITUR.get(k, k) for k in fitur)}.
-- **Model:** Decision Tree dan Random Forest, hyperparameter dipilih dengan GridSearchCV (5-fold, skor F1-macro) hanya pada data train.
-- **Model final menurut aturan pemilihan:** {nama_final or "lihat notebook"} (F1-macro cross-validation tertinggi). Selisihnya dengan model lain sangat kecil.
-        """
-    )
-    st.subheader("Parameter model")
-    for nama, model in models.items():
-        with st.expander(nama):
-            st.json({k: str(v) for k, v in model.get_params().items()})
-    st.subheader("Batasan")
-    st.markdown(
-        """
-- Hasil uji permutasi di notebook menunjukkan model **tidak terbukti lebih baik dari tebakan acak**.
-- Kemungkinan penyebabnya ada di data (fitur tidak berbeda antar jenis latihan, dataset kemungkinan sintetis), bukan di algoritma.
-- Aplikasi ini adalah demonstrasi alur end-to-end, bukan alat prediksi yang bisa diandalkan.
-        """
-    )
