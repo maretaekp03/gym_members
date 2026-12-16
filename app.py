@@ -53,15 +53,15 @@ RENTANG = {
 # ------------------------------------------------------------------ Muat file
 @st.cache_data
 def muat_fitur():
-    with open(BASE / "kolom_fitur.json", encoding="utf-8") as f:
+    with open(BASE / "kolom_fitur (2).json", encoding="utf-8") as f:  # <-- diganti
         return json.load(f)
 
 
 @st.cache_resource
 def muat_model():
     return {
-        "Decision Tree": joblib.load(BASE / "model_dt.pkl"),
-        "Random Forest": joblib.load(BASE / "model_rf.pkl"),
+        "Decision Tree": joblib.load(BASE / "model_dt (2).pkl"),  # <-- diganti
+        "Random Forest": joblib.load(BASE / "model_rf (2).pkl"),  # <-- diganti
     }
 
 
@@ -76,15 +76,15 @@ try:
     models = muat_model()
 except Exception as e:
     st.error(
-        "Gagal memuat file model. Pastikan `model_dt.pkl`, `model_rf.pkl`, dan "
-        "`kolom_fitur.json` ada di folder yang sama dengan app.py, dan versi scikit-learn "
+        "Gagal memuat file model. Pastikan `model_dt (2).pkl`, `model_rf (2).pkl`, dan "
+        "`kolom_fitur (2).json` ada di folder yang sama dengan app.py, dan versi scikit-learn "
         "di requirements.txt sama dengan versi saat model disimpan di notebook."
     )
     st.exception(e)
     st.stop()
 
-perbandingan = muat_csv("hasil_perbandingan.csv")
-hasil_cv = muat_csv("hasil_cv.csv")
+perbandingan = muat_csv("hasil_perbandingan (2).csv")  # <-- diganti
+hasil_cv = muat_csv("hasil_cv (2).csv")  # <-- diganti
 if perbandingan is not None:
     perbandingan = perbandingan.set_index("Model")
 if hasil_cv is not None:
@@ -186,7 +186,7 @@ with tab_banding:
         st.caption("Skor train jauh lebih tinggi daripada test: tanda overfitting. "
                    "Tebakan acak untuk 4 kelas seimbang ≈ 0,25.")
     else:
-        st.info("File hasil_perbandingan.csv tidak ditemukan.")
+        st.info("File hasil_perbandingan (2).csv tidak ditemukan.")
 
     st.subheader("Cross-validation 5-fold (data train)")
     if hasil_cv is not None:
@@ -194,7 +194,7 @@ with tab_banding:
         st.caption("Selisih antar model lebih kecil dari simpangan baku (Std), "
                    "jadi tidak ada model yang jelas lebih baik.")
     else:
-        st.info("File hasil_cv.csv tidak ditemukan.")
+        st.info("File hasil_cv (2).csv tidak ditemukan.")
 
 # ------------------------------------------------------------------ Tab tentang
 with tab_tentang:
