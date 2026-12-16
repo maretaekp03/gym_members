@@ -49,8 +49,8 @@ RENTANG = {
     "experience_level": (1, 3, 2, 1),
 }
 
-
-# ------------------------------------------------------------------ Muat file
+#hooh
+# --------------------------------------------------------------------- Muat file
 @st.cache_data
 def muat_fitur():
     with open(BASE / "kolom_fitur (2).json", encoding="utf-8") as f:
