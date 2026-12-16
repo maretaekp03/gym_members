@@ -1,0 +1,5 @@
+Model,Accuracy,Precision,Recall,F1
+Decision Tree (tuned) - Train,0.682,0.682,0.68,0.679
+Decision Tree (tuned) - Test,0.289,0.291,0.288,0.289
+Random Forest (tuned) - Train,1.0,1.0,1.0,1.0
+Random Forest (tuned) - Test,0.206,0.208,0.204,0.203
